@@ -10,13 +10,11 @@ The Hatchling is the part that runs on your server. It is one line in your code 
 
 ## Install
 
-In your `Gemfile`:
-
-```ruby
-gem "mindthedragons", github: "mind-the-dragons/mindthedragons-ruby"
+```sh
+bundle add mindthedragons
 ```
 
-Then run `bundle install`.
+Without Bundler: `gem install mindthedragons`.
 
 Your server's key and the address to send to (`endpoint`) come from Mind the Dragons when you add your server. Keep the key in a secret named `MINDTHEDRAGONS_KEY`. Never write it into your code.
 
