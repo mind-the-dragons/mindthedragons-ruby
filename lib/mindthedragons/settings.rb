@@ -86,7 +86,9 @@ module MindTheDragons
     end
 
     def self.recorder_for(key, endpoint, **options)
-      RECORDERS_LOCK.synchronize { RECORDERS[[endpoint, key]] ||= Recorder.new(key, endpoint, **options) }
+      recorder = RECORDERS_LOCK.synchronize { RECORDERS[[endpoint, key]] ||= Recorder.new(key, endpoint, **options) }
+      recorder.restrict(**options.slice(:never_send_values, :never_send_real_ids, :never_send_address))
+      recorder
     end
 
     def initialize(options)

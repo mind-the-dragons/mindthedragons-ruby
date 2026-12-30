@@ -108,6 +108,8 @@ module OneLine
 end
 
 # Every recorder made by the one line sends to the sink of the test that made it.
+# The one that uses the network keeps another name, for its own test.
+MindTheDragons::Recorder.singleton_class.send(:alias_method, :network_send, :default_send)
 MindTheDragons::Recorder.singleton_class.send(:remove_method, :default_send)
 MindTheDragons::Recorder.singleton_class.send(:define_method, :default_send) do |*arguments|
   OneLine.sink.send_one(*arguments)

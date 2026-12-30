@@ -479,8 +479,8 @@ module MindTheDragons
     end
 
     # Where the first event of an event stream ends: just after its empty line. -1 when it has not all arrived.
-    def event_end(text)
-      at = 0
+    # It looks from "at" on.
+    def event_end(text, at = 0)
       length = text.bytesize
       while at < length
         sign = text.getbyte(at)

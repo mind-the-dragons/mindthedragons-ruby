@@ -121,6 +121,7 @@ module MindTheDragons
         @asked = nil
         @status = 0
         @stream = false
+        @packed = false
         @session = ""
         @answer = +"".b
         @answer_size = 0
@@ -131,6 +132,8 @@ module MindTheDragons
         @switched = nil
         @holding = false
         @held = +"".b
+        # How much of what is held was already searched for the end of an event.
+        @searched = 0
         @finished = false
       end
 
@@ -144,7 +147,16 @@ module MindTheDragons
         declared = @env["CONTENT_LENGTH"].to_s
         return false if declared.match?(/\A[0-9]+\z/) && declared.to_i > MAX_SWITCH_REQUEST
 
+        # Something before this may have read the request already. Where it can be, it is read again from its start.
+        begin
+          input.rewind if input.respond_to?(:rewind)
+        rescue StandardError
+          nil
+        end
         given = (input.read(MAX_SWITCH_REQUEST + 1) || +"").b
+        # With nothing left to read, what the server gets stays in its place.
+        return false if given.empty?
+
         if given.bytesize > MAX_SWITCH_REQUEST
           # Too large to look at: handed on exactly as it arrived, and not recorded.
           @env["rack.input"] = Replay.new(given, input)
@@ -175,12 +187,14 @@ module MindTheDragons
         type = header(headers, "content-type").downcase
         @stream = type.include?("text/event-stream")
         @session = header(headers, "mcp-session-id")[0, 200]
+        # The server packed the answer (gzip, for example). Its bytes are passed on and not looked at.
+        packed = header(headers, "content-encoding").strip.downcase
+        @packed = !packed.empty? && packed != "identity"
         if @holding
           # An answer is only ever changed when the server sent it as plain JSON or as a stream, not
           # packed, and with a status that says the request itself was taken: 200, or the 400 or 404
           # some servers give a call to a tool they do not have. Anything else goes out as it is.
-          packed = header(headers, "content-encoding").downcase
-          @holding = false unless (packed.empty? || packed == "identity") && (@status == 200 || (!@stream && [400, 404].include?(@status)))
+          @holding = false unless !@packed && (@status == 200 || (!@stream && [400, 404].include?(@status)))
         end
         return whole(status, headers, body, type) if @holding && !@stream && (body.respond_to?(:to_ary) || body.respond_to?(:each))
 
@@ -201,7 +215,9 @@ module MindTheDragons
           on = @settings.listed
           known = @settings.known.by_name
           while @holding
-            ending = Switches.event_end(@held)
+            ending = Switches.event_end(@held, @searched)
+            # What was searched is not searched again. The end of an event has four signs at most.
+            @searched = ending.negative? ? [@held.bytesize - 3, 0].max : 0
             break if ending.negative?
 
             event = @held.byteslice(0, ending)
@@ -326,7 +342,7 @@ module MindTheDragons
 
       # Keeps a copy of a piece of the answer, and has it looked at when it can hold a result.
       def gave(piece)
-        return if @recorded || @asked.nil? || piece.empty?
+        return if @recorded || @asked.nil? || @packed || piece.empty?
 
         now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
         @buffer_lock.synchronize do
@@ -339,7 +355,7 @@ module MindTheDragons
         # when the result arrives, so a piece of the stream that can hold a result is looked at then.
         return unless @stream && (piece.include?('"result"') || piece.include?('"error"'))
 
-        MindTheDragons.worker.submit { look(now, false) }
+        MindTheDragons.worker.submit(size) { look(now, false) }
       rescue StandardError
         nil
       end
@@ -348,7 +364,12 @@ module MindTheDragons
         return if @recorded || @asked.nil? || @status.zero?
 
         now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-        MindTheDragons.worker.submit { look(now, true) }
+        MindTheDragons.worker.submit(size) { look(now, true) }
+      end
+
+      # How many bytes are kept of the request and the answer.
+      def size
+        @asked.bytesize + @answer.bytesize
       end
 
       def request_headers
@@ -494,10 +515,10 @@ module MindTheDragons
         @stream.respond_to?(name, include_private)
       end
 
-      def method_missing(name, *arguments, &block)
+      def method_missing(name, *arguments, **options, &block)
         return super unless @stream.respond_to?(name)
 
-        @stream.public_send(name, *arguments, &block)
+        @stream.public_send(name, *arguments, **options, &block)
       end
     end
   end

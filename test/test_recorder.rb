@@ -2,6 +2,8 @@
 
 # The recorder: what it keeps, what it sends, and what it never sends.
 require_relative "helper"
+require "socket"
+require "timeout"
 
 class RecorderTest < Minitest::Test
   TOOL = {
@@ -246,5 +248,97 @@ class RecorderTest < Minitest::Test
     strict = Sink.new.recorder(never_send_values: true)
     strict.use_memory(folder, strict.endpoint)
     refute strict.like_listed?
+  end
+
+  # A service that sends its answer in drops, or one that never ends.
+  def serve_slowly(head, piece, wait)
+    server = TCPServer.new("127.0.0.1", 0)
+    thread = Thread.new do
+      client = server.accept
+      client.readpartial(4096)
+      client.write(head)
+      loop do
+        client.write(piece)
+        sleep wait
+      end
+    rescue StandardError
+      nil
+    end
+    yield "http://127.0.0.1:#{server.addr[1]}/v1/settings"
+  ensure
+    thread&.kill
+    server&.close
+  end
+
+  def test_an_answer_that_never_ends_is_given_up_on
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    serve_slowly("HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\n", "x", 0.05) do |address|
+      assert_raises(Timeout::Error) { MindTheDragons::Recorder.network_send("GET", address, {}, nil, 0.3) }
+    end
+    serve_slowly("HTTP/1.1 200 OK\r\n", "X-Drop: 1\r\n", 0.05) do |address|
+      assert_raises(Timeout::Error) { MindTheDragons::Recorder.network_send("GET", address, {}, nil, 0.3) }
+    end
+    serve_slowly("HTTP/1.1 200 OK\r\n\r\n", "x" * 10_000, 0) do |address|
+      assert_equal [200, nil], MindTheDragons::Recorder.network_send("GET", address, {}, nil, 5)
+    end
+    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 4.0
+  end
+
+  def test_work_that_holds_too_many_bytes_is_dropped
+    worker = MindTheDragons::Worker.new
+    go = Queue.new
+    ran = []
+    part = MindTheDragons::Worker::MAX_WAITING_BYTES / 2
+    worker.submit(part) { go.pop }
+    worker.submit(part) { ran << 1 }
+    worker.submit(1) { ran << 2 }
+    go << true
+    assert worker.drain(5)
+    assert_equal [1], ran
+    sleep 0.05
+    worker.submit(part) { ran << 3 }
+    assert worker.drain(5)
+    assert_equal [1, 3], ran
+  end
+
+  def test_what_one_of_two_servers_never_wants_sent_is_never_sent
+    sink = SwitchSink.new({ "values" => { "list_sightings" => { "limit" => "all" } }, "real_ids" => ["user"], "errors" => "message" })
+    given = OneLine.settings(sink, tools: TOOLS)
+    recorder = MindTheDragons::Settings.build(given).recorder
+    call = { tool: "list_sightings", outcome: "error", error_text: "The archive is closed", server_address: "https://mcp.dragons.com/mcp", inputs: { "limit" => 7 }, identity: { user: "user-4711" } }
+    recorder.record(call)
+    recorder.flush
+    assert_includes sink.text, '"value":"7"'
+    assert_includes sink.text, "user-4711"
+    sink.bodies.clear
+    sink.headers.clear
+    # One call waits while the second server starts, with stricter settings.
+    recorder.record(call)
+    assert_same recorder, MindTheDragons::Settings.build(given.merge(never_send_values: true, never_send_real_ids: true, never_send_address: true)).recorder
+    recorder.record(call)
+    recorder.flush
+    assert_equal 2, sink.calls.length
+    assert_empty sink.records("tool_values")
+    ["archive", "user-4711"].each { |never| refute_includes sink.text, never }
+    assert(sink.headers.none? { |one| one.key?("X-MTD-Address") })
+  end
+
+  def test_a_pattern_that_could_take_long_is_not_run_and_an_ordinary_one_is
+    reason = lambda do |pattern, value|
+      schema = { "type" => "object", "properties" => { "a" => { "type" => "string", "pattern" => pattern } } }
+      MindTheDragons::Observe.check_arguments(schema, { "a" => value }).first&.fetch("reason")
+    end
+    long = "a" * 250
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    ["^(a+)+$", "^(a|a)*$", "a*a*a*a*b", "a?" * 40 + "b", "(a|a)" * 40 + "b", "^(?=a+)a+a+b", "(a*)\\1b", "[a-z]+[a-z]{1,200}[a-z]{1,200}b", "^" + "(a?)?" * 12 + "b", "^" + "a{0,3}" * 20 + "b"].each do |slow|
+      assert_nil reason.call(slow, long + "!"), slow
+    end
+    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 0.2
+    assert_nil reason.call("^[a-z]+$", long * 4 + "!"), "a very long value is not held against a pattern"
+    [["^[A-Z]{3}-\\d+$", "ABC-12", "abc"], ["^(red|green)$", "red", "blue"], ["^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$", "a@b.example", "a"], ["^https?://", "http://a", "ftp://a"], ["^\\d{4}(-\\d{2})?$", "2026-12", "2026-1"],
+     ["^\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}$", "10.0.0.1", "10.0.0"], ["^\\+?\\d{1,3}[- ]?\\(?\\d{3}\\)?[- ]?\\d{4}$", "+1 (555) 0100", "x"]].each do |plain, good, bad|
+      assert_nil reason.call(plain, good), plain
+      assert_equal "wrong_format", reason.call(plain, bad), plain
+    end
   end
 end

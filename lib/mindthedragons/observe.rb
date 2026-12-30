@@ -165,16 +165,36 @@ module MindTheDragons
     DATE = /\A[0-9]{4}-[0-9]{2}-[0-9]{2}\z/.freeze
     DATE_TIME = /\A[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt][0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?([Zz]|[+-][0-9]{2}:[0-9]{2})\z/.freeze
     # A pattern of a tool's definition is run only when it cannot take long, whatever an agent sends:
-    # no group that repeats, nothing that looks back or ahead, and a few open-ended repeats at most.
-    REPEATED_GROUP = /\)\s*(?:[*+?]|\{[0-9]*,?[0-9]*\})/.freeze
-    LOOKS_AROUND = /\(\?[=!<]|\\[1-9]|\(\?P=|\\k</.freeze
-    OPEN_REPEAT = /(?<!\\)(?:[*+]|\{[0-9]+,\})/.freeze
+    # no group that repeats, nothing that looks back or ahead, and not too many ways to match the
+    # same text.
+    LOOKS_BACK = /\\[1-9gk]/.freeze
+    # What is escaped, and what stands between square brackets, matches one character.
+    ONE_CHARACTER = /\\.|\[(?:\\.|[^\]\\])*\]/m.freeze
+    NOT_GREEDY = /([*+?}])\?/.freeze
+    SPECIAL_GROUP = /\(\?|\)[*+{]/.freeze
+    REPEATS = /[*+?]|\{[0-9]*,[0-9]*\}/.freeze
     MAX_PATTERN_VALUE = 256
+    # The most work a pattern may take: three parts of open length, or many short ones.
+    MAX_PATTERN_WORK = MAX_PATTERN_VALUE**3
     # From Ruby 3.2 on, a pattern can be given a time limit.
     QUICK_ONLY = Regexp.respond_to?(:timeout)
 
     def pattern_quick?(pattern)
-      pattern.length <= 200 && !pattern.match?(REPEATED_GROUP) && !pattern.match?(LOOKS_AROUND) && pattern.scan(OPEN_REPEAT).length <= 3
+      return false if pattern.length > 200 || pattern.match?(LOOKS_BACK)
+
+      shape = pattern.gsub(ONE_CHARACTER, "x").gsub("(?:", "(").gsub(NOT_GREEDY, "\\1")
+      return false if shape.match?(SPECIAL_GROUP)
+
+      choices = shape.count("|") + 1
+      work = choices**(2 * [shape.count("("), 1].max)
+      # A pattern that may start anywhere in the value is tried at each place.
+      work *= MAX_PATTERN_VALUE if choices > 1 || !shape.start_with?("^")
+      shape.scan(REPEATS) do |part|
+        least, most = part.delete("{}").split(",")
+        lengths = part == "?" ? 2 : (most ? most.to_i - least.to_i + 1 : MAX_PATTERN_VALUE)
+        work *= [lengths**2, MAX_PATTERN_VALUE].min
+      end
+      work <= MAX_PATTERN_WORK
     end
 
     def type_of(value)

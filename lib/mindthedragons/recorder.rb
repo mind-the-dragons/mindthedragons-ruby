@@ -177,6 +177,7 @@ module MindTheDragons
     # Sends one request with what comes with Ruby. Returns the status and at most 64 KB of the answer.
     def self.default_send(method, address, headers, body, timeout)
       require "net/http"
+      require "timeout"
       require "uri"
       uri = URI(address)
       http = Net::HTTP.new(uri.host, uri.port)
@@ -189,19 +190,21 @@ module MindTheDragons
       request.body = body if body
       status = 0
       read = +""
-      too_large = false
-      http.start do
-        http.request(request) do |response|
-          status = response.code.to_i
-          response.read_body do |piece|
-            next if too_large
+      # The time counts for the whole request, so that an answer that comes in drops is given up on too.
+      Timeout.timeout(timeout) do
+        http.start do
+          http.request(request) do |response|
+            status = response.code.to_i
+            return [status, nil] unless (200..299).cover?(status)
 
-            read << piece
-            too_large = true if read.bytesize > MAX_ANSWER_BYTES
+            response.read_body do |piece|
+              read << piece
+              return [status, nil] if read.bytesize > MAX_ANSWER_BYTES
+            end
           end
         end
       end
-      [status, too_large || !(200..299).cover?(status) ? nil : read]
+      [status, read]
     end
 
     # ---- What the server's code calls ----
@@ -240,6 +243,16 @@ module MindTheDragons
     rescue StandardError
       @lock.synchronize { @dropped += 1 }
       nil
+    end
+
+    # Two servers can share one recorder. What either of them never wants sent is never sent for both.
+    def restrict(never_send_values: false, never_send_real_ids: false, never_send_address: false)
+      @lock.synchronize do
+        @no_values = true if never_send_values
+        @no_real_ids = true if never_send_real_ids
+        @no_address = true if never_send_address
+        @reached_at = nil if @no_address
+      end
     end
 
     # How many records were given up on since the start.
@@ -739,7 +752,7 @@ module MindTheDragons
     # goes through the filter for secrets.
     def values_of(item)
       out = []
-      return out if item.given.nil? || !settings_fresh?
+      return out if @no_values || item.given.nil? || !settings_fresh?
 
       modes = @turned_on[item.tool]
       return out if modes.nil? || modes.empty?
@@ -903,7 +916,7 @@ module MindTheDragons
           @asked_at = @now.call
           ask([@timeout * 1000, ASK_BEFORE_SENDING_MS].min)
         end
-        fresh = settings_fresh?
+        fresh = settings_fresh? && !@no_values
         with_intent = @intent_on && fresh
         with_model = @model_on && fresh
         with_like = @like_on && fresh

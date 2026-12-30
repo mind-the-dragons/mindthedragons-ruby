@@ -87,7 +87,7 @@ module MindTheDragons
           out = changed unless changed.equal?(plain)
         end
         over_stdio = transport.class.name.to_s.end_with?("StdioTransport")
-        MindTheDragons.worker.submit { saw(response, asked, finished, over_stdio) }
+        MindTheDragons.worker.submit(asked.text.to_s.bytesize + size_of(response)) { saw(response, asked, finished, over_stdio) }
         out
       rescue StandardError
         # Whatever goes wrong here, the AI app gets the answer as the server made it.
@@ -95,6 +95,15 @@ module MindTheDragons
       end
 
       private
+
+      # How many bytes the texts in an answer take, more or less.
+      def size_of(response)
+        result = response.is_a?(Hash) ? response[:result] || response["result"] : nil
+        content = result.is_a?(Hash) ? result[:content] || result["content"] : nil
+        return 0 unless content.is_a?(Array)
+
+        content.sum { |one| one.is_a?(Hash) ? one.values.sum { |value| value.is_a?(String) ? value.bytesize : 0 } : 0 }
+      end
 
       # Runs on the Hatchling's thread.
       def saw(response, asked, finished, over_stdio)

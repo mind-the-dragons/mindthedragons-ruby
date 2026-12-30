@@ -52,7 +52,7 @@ module MindTheDragons
         # The server's own code runs on this thread next, and may say who the call is for.
         note = {}
         Thread.current[:mindthedragons_note] = note
-        MindTheDragons.worker.submit { saw_request(text, noted, started, called_at, note) }
+        MindTheDragons.worker.submit(text.bytesize) { saw_request(text, noted, started, called_at, note) }
         out
       rescue StandardError
         # Whatever goes wrong here, the server gets the line as it arrived.
@@ -83,7 +83,7 @@ module MindTheDragons
           # Requests that arrived in the meantime are kept.
           @lock.synchronize { @held = still + @held.drop(held.length) }
         end
-        MindTheDragons.worker.submit { saw_answer(kept, finished) }
+        MindTheDragons.worker.submit(kept.bytesize) { saw_answer(kept, finished) }
         out
       rescue StandardError
         # Whatever goes wrong here, the AI app gets the line as the server wrote it.
@@ -144,10 +144,10 @@ module MindTheDragons
         @io.respond_to?(name, include_private)
       end
 
-      def method_missing(name, *arguments, &block)
+      def method_missing(name, *arguments, **options, &block)
         return super unless @io.respond_to?(name)
 
-        @io.public_send(name, *arguments, &block)
+        @io.public_send(name, *arguments, **options, &block)
       end
     end
 
@@ -158,25 +158,25 @@ module MindTheDragons
         @session = session
       end
 
-      def gets(*arguments)
-        line = @io.gets(*arguments)
+      def gets(*arguments, **options)
+        line = @io.gets(*arguments, **options)
         line.nil? ? nil : @session.took(line)
       end
 
-      def readline(*arguments)
-        @session.took(@io.readline(*arguments))
+      def readline(*arguments, **options)
+        @session.took(@io.readline(*arguments, **options))
       end
 
-      def each_line(*arguments)
-        return enum_for(:each_line, *arguments) unless block_given?
+      def each_line(*arguments, **options)
+        return enum_for(:each_line, *arguments, **options) unless block_given?
 
-        @io.each_line(*arguments) { |line| yield @session.took(line) }
+        @io.each_line(*arguments, **options) { |line| yield @session.took(line) }
         self
       end
       alias each each_line
 
-      def readlines(*arguments)
-        @io.readlines(*arguments).map { |line| @session.took(line) }
+      def readlines(*arguments, **options)
+        @io.readlines(*arguments, **options).map { |line| @session.took(line) }
       end
     end
 
@@ -193,15 +193,18 @@ module MindTheDragons
       def write(*pieces)
         written = 0
         @lock.synchronize do
+          # What was kept before has no line ending in it.
+          searched = @partial.bytesize
           pieces.each do |piece|
             piece = piece.to_s
             written += piece.bytesize
             @encoding = piece.encoding
             @partial << piece.b
           end
-          while (ending = @partial.index("\n".b))
+          while (ending = @partial.index("\n".b, searched))
             line = @partial.byteslice(0, ending + 1)
             @partial = @partial.byteslice(ending + 1, @partial.bytesize - ending - 1)
+            searched = 0
             @io.write(@session.gave(line.force_encoding(@encoding)))
           end
           # A line this long is not looked at. What has arrived of it goes out, and so does the rest.
@@ -244,7 +247,7 @@ module MindTheDragons
         write(piece)
       end
 
-      def write_nonblock(piece, *_)
+      def write_nonblock(piece, *_, **_options)
         write(piece)
       end
 

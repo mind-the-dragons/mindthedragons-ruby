@@ -107,4 +107,25 @@ class StdioTest < Minitest::Test
       $stdin, $stdout = before
     end
   end
+
+  def test_the_reader_and_the_writer_take_every_argument_the_real_ones_take
+    reader, = MindTheDragons.track_stdio(input: StringIO.new("one\ntwo\nthree\nfour\nfive\n"), output: StringIO.new, **OneLine.settings(SwitchSink.new))
+    assert_equal "one", reader.gets(chomp: true)
+    assert_equal "two", reader.readline(chomp: true)
+    reader.each_line(chomp: true) { |line| break assert_equal("three", line) }
+    assert_equal %w[four five], reader.readlines(chomp: true)
+    assert_nil reader.read_nonblock(5, exception: false)
+    MindTheDragons.flush(10)
+  end
+
+  def test_a_long_line_written_in_small_pieces_is_not_slow
+    out = StringIO.new
+    _reader, writer = MindTheDragons.track_stdio(input: StringIO.new, output: out, **OneLine.settings(SwitchSink.new))
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    9000.times { writer.write("x" * 100) }
+    writer.write("y\nz")
+    writer.write("\n")
+    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 2.0
+    assert_equal ["x" * 900_000 + "y\n", "z\n"], out.string.lines
+  end
 end

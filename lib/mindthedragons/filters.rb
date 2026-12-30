@@ -114,6 +114,10 @@ module MindTheDragons
     # Control characters and every kind of space become one plain space, so the patterns below only ever meet " ".
     SPACE_LIKE = /[\u0000-\u0020\u007f-\u00a0\u1680\u2000-\u200b\u2028\u2029\u202f\u205f\u3000\ufeff]+/.freeze
     FULL_WIDTH = /[\uff01-\uff5e]/.freeze
+    # Characters nobody sees, Arabic digits, and every kind of hyphen and dash.
+    UNSEEN = /[\u00ad\u200b\u2060\ufeff]/.freeze
+    ARABIC_DIGIT = /[\u0660-\u0669\u06f0-\u06f9]/.freeze
+    HYPHEN_LIKE = /[\u2010-\u2015\u2212]/.freeze
 
     # A name and password inside an address: "postgres://admin:hunter2@db".
     ADDRESS_WITH_PASSWORD = %r{[a-z][a-z0-9+.-]*://[^ /@:]+:[^ /@]+@}i.freeze
@@ -240,6 +244,14 @@ module MindTheDragons
       text.gsub(FULL_WIDTH) { |sign| (sign.ord - 0xFEE0).chr(Encoding::UTF_8) }
     end
 
+    # Writes a text the way the patterns expect it, so that a number or an address cannot pass
+    # because of the characters it is written with: full-width letters, signs and digits and Arabic
+    # digits become the ordinary ones, every hyphen and dash becomes "-", and characters that nobody
+    # sees are left out.
+    def plain_signs(text)
+      narrow(text.gsub(UNSEEN, "")).gsub(ARABIC_DIGIT) { |sign| (sign.ord & 0xF).to_s }.gsub(HYPHEN_LIKE, "-")
+    end
+
     # Replaces every match of a pattern with what the block gives for it.
     def replace(text, pattern)
       out = +""
@@ -293,8 +305,7 @@ module MindTheDragons
       return nil if written.nil?
 
       text = first_characters(written)
-      # Full-width letters and digits are read as the ordinary ones.
-      text = narrow(text)
+      text = plain_signs(text)
       text = strip_spaces(text.gsub(SPACE_LIKE, " "))
       return nil if text.empty?
       return nil if text.match?(ADDRESS_WITH_PASSWORD)
@@ -313,6 +324,7 @@ module MindTheDragons
         ordinary_after?(found[1], found[2]) ? found[0] : found[0][0, found[0].length - found[2].length] + LEFT_OUT
       end
       text = replace(text, GIVEN_SECRET) { |found| found[1] + "=" + LEFT_OUT }
+      text = text.gsub(BANK_ACCOUNT, "[number]")
       text = text.gsub(EMAIL, "[email]")
       text = text.gsub(SOCIAL_SECURITY_NUMBER, "[number]")
       whole = text
@@ -356,7 +368,7 @@ module MindTheDragons
       return nil if text.nil?
 
       text = first_characters(text)
-      text = narrow(text)
+      text = plain_signs(text)
       text = text.gsub(DIRECTION_MARKS, "")
       text = strip_spaces(text.gsub(SPACE_LIKE, " "))
       return nil if matches(text, NAMED_SECRET).any? { |found| digit_and_length?(found[1] || "") }
@@ -377,7 +389,6 @@ module MindTheDragons
     MAX_MODEL_NAME = 64
     MAX_MODEL_WORDS = 4
     MODEL_NAME = %r{\A[A-Za-z0-9][A-Za-z0-9 ._:/()-]*\z}.freeze
-    HYPHEN_LIKE = /[\u2010-\u2015\u2212]/.freeze
     MODEL_DATE = Regexp.new(WB + "20[0-9]{2}-?(0[1-9]|1[0-2])-?(0[1-9]|[12][0-9]|3[01])" + WB).freeze
     NUMBER_GOES_ON = %r{\A[ ._:/()-]*[0-9]}.freeze
     DIGIT_RUN = %r{[0-9][0-9 ._:/()-]*}.freeze

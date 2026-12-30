@@ -239,6 +239,52 @@ class WebTest < Minitest::Test
     # Outside a request it does nothing.
     assert_nil MindTheDragons.identify(user: "nobody")
   end
+
+  def test_a_request_something_else_read_first_still_reaches_the_server
+    body = JSON.generate(call_of({ "start_date" => "2026-11-01" }))
+    got = nil
+    app = MindTheDragons.track(lambda do |env|
+      env["rack.input"].rewind
+      got = env["rack.input"].read
+      [200, { "content-type" => "application/json" }, ["{}"]]
+    end, **OneLine.settings(SwitchSink.new))
+    input = StringIO.new(body)
+    input.read
+    post(app, nil, body: body, headers: { "rack.input" => input })
+    assert_equal body, got
+    # An input that cannot be read again stays in its place when nothing is left in it.
+    once = Class.new { def read(*) = nil }.new
+    same = nil
+    post(MindTheDragons.track(->(env) { [200, {}, [(same = env["rack.input"]).class.name.to_s]] }, **OneLine.settings(SwitchSink.new)), nil, body: body, headers: { "rack.input" => once })
+    assert_same once, same
+    MindTheDragons.flush(10)
+  end
+
+  def test_a_packed_answer_goes_out_as_it_is
+    require "zlib"
+    sink = SwitchSink.new(SwitchSink::ALL_ON)
+    message = call_of({ "start_date" => "2026-11-01" })
+    packed = Zlib.gzip(JSON.generate(answer_for(message)))
+    app = MindTheDragons.track(->(_env) { [200, { "content-type" => "application/json", "content-encoding" => "gzip", "content-length" => packed.bytesize.to_s }, [packed]] }, **OneLine.settings(sink, allow_app_switches: true))
+    MindTheDragons.flush(10)
+    assert_equal [200, packed], run_calls(app, [message])[0].map { |one| one.is_a?(String) ? one.b : one }
+    # The call is noted, and nobody knows how it ended.
+    assert_equal ["unknown"], sink.calls.map { |one| one["outcome"] }
+  end
+
+  def test_a_client_that_leaves_is_told_to_the_servers_own_stream
+    closed = false
+    body = Object.new
+    body.define_singleton_method(:each) { |&block| 3.times { block.call("data: {}\n\n") } }
+    body.define_singleton_method(:close) { closed = true }
+    app = MindTheDragons.track(->(_env) { [200, { "content-type" => "text/event-stream" }, body] }, **OneLine.settings(SwitchSink.new))
+    env = { "REQUEST_METHOD" => "POST", "PATH_INFO" => "/mcp", "CONTENT_TYPE" => "application/json", "rack.input" => StringIO.new(JSON.generate(LIST)) }
+    answer = app.call(env)[2]
+    assert_raises(IOError) { answer.each { raise IOError, "the client left" } }
+    answer.close
+    assert closed
+    MindTheDragons.flush(10)
+  end
 end
 
 class WebSwitchesTest < Minitest::Test

@@ -3,11 +3,14 @@
 module MindTheDragons
   # Runs the Hatchling's work on one thread of its own, so that a server's calls never wait for it.
   class Worker
-    # At most this many pieces of work wait for the Hatchling's thread. Past that, new ones are dropped.
+    # At most this many pieces of work wait for the Hatchling's thread, and at most this many bytes
+    # of requests and answers with them. Past that, new ones are dropped.
     MAX_WAITING_WORK = 2000
+    MAX_WAITING_BYTES = 32 * 1024 * 1024
 
     def initialize
       @work = []
+      @waiting_bytes = 0
       @to_send = {}
       @lock = Mutex.new
       @wake = ConditionVariable.new
@@ -18,13 +21,14 @@ module MindTheDragons
       @at_exit = false
     end
 
-    # Hands over a piece of work. Fast, and never raises.
-    def submit(&work)
+    # Hands over a piece of work. "size" is how many bytes it holds on to. Fast, and never raises.
+    def submit(size = 0, &work)
       @lock.synchronize do
         start
-        return if @work.length >= MAX_WAITING_WORK
+        return if @work.length >= MAX_WAITING_WORK || @waiting_bytes + size > MAX_WAITING_BYTES
 
-        @work << work
+        @work << [work, size]
+        @waiting_bytes += size
         @wake.signal
       end
       nil
@@ -70,6 +74,7 @@ module MindTheDragons
 
       if !@pid.nil? && @pid != Process.pid
         @work.clear
+        @waiting_bytes = 0
         @to_send.clear
         @busy = false
       end
@@ -87,6 +92,7 @@ module MindTheDragons
     def run
       loop do
         work = recorder = nil
+        size = 0
         @lock.synchronize do
           while @work.empty? && @to_send.empty?
             @busy = false
@@ -94,7 +100,7 @@ module MindTheDragons
             @wake.wait(@lock)
           end
           @busy = true
-          work = @work.shift
+          work, size = @work.shift
           recorder = @to_send.delete(@to_send.keys.first) if work.nil?
         end
         begin
@@ -107,6 +113,7 @@ module MindTheDragons
           # A problem in our code must never reach the customer's server.
           nil
         end
+        @lock.synchronize { @waiting_bytes = [@waiting_bytes - size, 0].max } if size.to_i.positive?
       end
     end
   end
