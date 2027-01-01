@@ -16,7 +16,7 @@ bundle add mindthedragons
 
 Without Bundler: `gem install mindthedragons`.
 
-Your server's key and the address to send to (`endpoint`) come from Mind the Dragons when you add your server. Keep the key in a secret named `MINDTHEDRAGONS_KEY`. Never write it into your code.
+Your server's key comes from Mind the Dragons when you add your server. The address to send to (`endpoint`) is the same for every server: `https://ingest.mindthedragons.com`. The `https://` is required. Keep the key in a secret named `MINDTHEDRAGONS_KEY`. Never write it into your code.
 
 ## The one line
 
@@ -27,7 +27,7 @@ There is one line for each way a Ruby MCP server is reached. The settings are th
 In a Rails app, in `config/application.rb`:
 
 ```ruby
-config.middleware.use MindTheDragons::Middleware, key: ENV["MINDTHEDRAGONS_KEY"], endpoint: "ENDPOINT"
+config.middleware.use MindTheDragons::Middleware, key: ENV["MINDTHEDRAGONS_KEY"], endpoint: "https://ingest.mindthedragons.com"
 ```
 
 In a `config.ru`, before `run`:
@@ -39,7 +39,7 @@ require "mindthedragons"
 server = MCP::Server.new(name: "my-server", tools: [ListSightings])
 transport = MCP::Server::Transports::StreamableHTTPTransport.new(server)
 
-use MindTheDragons::Middleware, key: ENV["MINDTHEDRAGONS_KEY"], endpoint: "ENDPOINT"
+use MindTheDragons::Middleware, key: ENV["MINDTHEDRAGONS_KEY"], endpoint: "https://ingest.mindthedragons.com"
 run transport
 ```
 
@@ -51,7 +51,7 @@ require "mindthedragons"
 
 server = MCP::Server.new(name: "my-server", tools: [ListSightings])
 
-MindTheDragons.track_stdio(key: ENV["MINDTHEDRAGONS_KEY"], endpoint: "ENDPOINT")
+MindTheDragons.track_stdio(key: ENV["MINDTHEDRAGONS_KEY"], endpoint: "https://ingest.mindthedragons.com")
 
 transport = MCP::Server::Transports::StdioTransport.new(server)
 transport.open
@@ -68,7 +68,7 @@ require "mindthedragons"
 server = FastMcp::Server.new(name: "my-server", version: "1.0.0")
 server.register_tool(ListSightings)
 
-MindTheDragons.track(server, key: ENV["MINDTHEDRAGONS_KEY"], endpoint: "ENDPOINT")
+MindTheDragons.track(server, key: ENV["MINDTHEDRAGONS_KEY"], endpoint: "https://ingest.mindthedragons.com")
 
 server.start
 ```
@@ -124,7 +124,7 @@ who = lambda do |seen|
   { user: user.id, account: user.account_id } if user
 end
 
-use MindTheDragons::Middleware, key: ENV["MINDTHEDRAGONS_KEY"], endpoint: "ENDPOINT", identify: who
+use MindTheDragons::Middleware, key: ENV["MINDTHEDRAGONS_KEY"], endpoint: "https://ingest.mindthedragons.com", identify: who
 ```
 
 1. `MindTheDragons.identify` only notes the IDs in memory. It adds no waiting and never raises. It wins where both ways name the same ID.
@@ -145,7 +145,7 @@ Some tools start a job that takes minutes and answer "still working". That answe
 ```ruby
 still_working = ->(answer, _tool) { answer.dig("structuredContent", "status") == "running" }
 
-use MindTheDragons::Middleware, key: ENV["MINDTHEDRAGONS_KEY"], endpoint: "ENDPOINT", still_working: still_working
+use MindTheDragons::Middleware, key: ENV["MINDTHEDRAGONS_KEY"], endpoint: "https://ingest.mindthedragons.com", still_working: still_working
 ```
 
 It is given the tool's answer as MCP writes it, with names as text, and the tool's name. It runs after the answer has been handed back. Only the yes or no is used. Nothing from the answer is sent.
@@ -163,7 +163,7 @@ Some things are turned on in the Mind the Dragons app, with no change to your co
 **What agents see.** "Likes", "Reasons for calls", "What is missing", "Feedback" and "AI model name" add an optional input or a tool to your server, so your code has to allow them first, once:
 
 ```ruby
-use MindTheDragons::Middleware, key: ENV["MINDTHEDRAGONS_KEY"], endpoint: "ENDPOINT", allow_app_switches: true
+use MindTheDragons::Middleware, key: ENV["MINDTHEDRAGONS_KEY"], endpoint: "https://ingest.mindthedragons.com", allow_app_switches: true
 ```
 
 The same word works with `track_stdio` and with `track`. Without it nothing in the Hatchling ever touches a request or an answer. With it:
@@ -181,7 +181,7 @@ A request with nothing of ours in it reaches your server byte for byte, and its 
 For a server the one line does not cover, your code tells a recorder about each tool call:
 
 ```ruby
-recorder = MindTheDragons.create_recorder(key: ENV["MINDTHEDRAGONS_KEY"], endpoint: "ENDPOINT", tools: tools)
+recorder = MindTheDragons.create_recorder(key: ENV["MINDTHEDRAGONS_KEY"], endpoint: "https://ingest.mindthedragons.com", tools: tools)
 
 # after a tool call has answered:
 recorder.record(tool: "list_sightings", outcome: "invalid_arguments", invalid_inputs: [{ name: "start_date", reason: "wrong_format" }], duration_ms: 12)
@@ -194,7 +194,7 @@ recorder.record(tool: "list_sightings", outcome: "invalid_arguments", invalid_in
 | Setting | What it does |
 |---|---|
 | `key` | The key for this server. With no key the Hatchling does nothing. |
-| `endpoint` | The address records are sent to. With no address the Hatchling does nothing. |
+| `endpoint` | The address records are sent to: `https://ingest.mindthedragons.com`. With no address the Hatchling does nothing. |
 | `tools` | Your server's tool definitions, as it lists them. Optional: without it they are read from the server's own answers to `tools/list`. |
 | `path` | For a server on the web: only requests to this path are looked at. Default: paths that end in `/mcp`, and requests that carry MCP headers or ask for an event stream. |
 | `identify` | Says who a call is for. |
