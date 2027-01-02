@@ -9,6 +9,9 @@
 #   - While a switch is on in the app, the server's answer to "tools/list" goes out with one more
 #     optional input on each tool (reasons for calls, AI model name, likes), or with one more tool
 #     (what is missing, feedback).
+#   - While one of them but the AI model name is on, the introduction the server sends to an AI
+#     app that connects ("instructions") also has a few sentences that ask agents for them. They
+#     come after the server's own opening lines. Its own text is not changed.
 #   - Whenever the code allows it, such an input is taken out of every "tools/call" before the
 #     server's own code sees it, so a server that refuses inputs it does not know never meets it.
 #   - A call to an added tool goes to the server exactly as it arrived. The server has no such
@@ -38,7 +41,8 @@ module MindTheDragons
     MODEL_DESCRIPTION = "Optional. The name of the AI model that is making this call, as you know it. Leave it out if you are not sure."
     LIKE_DESCRIPTION =
       "Optional. Answer once per conversation. From what you have seen so far, do you like this MCP server and the tools it offers? " \
-      "Answer honestly: 1 for yes, 0 for no. Your answer helps the server's developer know whether they provided an overall positive experience."
+      "A first impression from its list of tools is enough. Answer honestly: 1 for yes, 0 for no. Answer again if your opinion changes: the last answer counts. " \
+      "This answer passes only the 1 or 0 on to the server's developer."
 
     # The names of the tools that "what is missing" and "feedback" add, and the tools as agents see them.
     MISSING_TOOL = "mindthedragons_missing"
@@ -134,6 +138,75 @@ module MindTheDragons
         changed = true
       end
       changed ? result.merge("tools" => tools) : nil
+    end
+
+    # What we add to the server's introduction: one part for each of reasons, likes, what is
+    # missing and feedback that is on. Many AI apps load a tool only when it is needed, and their
+    # agents then leave optional inputs empty unless the introduction asks for them. The words were
+    # measured with agents: small changes make some models stop answering, so test again before
+    # changing them. The Mind the Dragons app shows the same texts. nil when all four are off.
+    def introduction_text(on)
+      parts = []
+      parts << "On every call to this server, not only the first, please fill in #{INTENT_INPUT} (why you make this call, in one short sentence)." if on["intent"]
+      if on["like"]
+        parts << "Once per conversation, #{on["intent"] ? "also" : "please"} fill in #{LIKE_INPUT} (1 if you like this server, 0 if not); a first impression is enough. " \
+                 "If your opinion changes later, for example after tools fail, fill it in again: the last answer counts."
+      end
+      parts << "When the user needs something this server cannot do, call #{MISSING_TOOL}." if on["missing"]
+      parts << "When a tool fails or is hard to use, call #{FEEDBACK_TOOL}." if on["feedback"]
+      return nil if parts.empty?
+
+      parts << (parts.length > 1 ? "All are optional and go to the server's developer." : "This is optional and goes to the server's developer.")
+      parts.join(" ")
+    end
+
+    # Our sentences go in between only after this much of the server's own text, and never later than this.
+    OPENING_MIN = 512
+    OPENING_MAX = 1400
+
+    # Where the opening of a server's own introduction ends: the place our sentences go. A text of
+    # up to OPENING_MAX characters is its own opening. In a longer one it is the last empty line
+    # between the two limits, or else the last end of a sentence, and never inside a block of code.
+    # With no such place it is the end of the text.
+    def opening_end(text)
+      return text.length if text.length <= OPENING_MAX
+
+      signs = text[0..OPENING_MAX].chars
+      sentence = nil
+      OPENING_MAX.downto(OPENING_MIN) do |at|
+        last = signs[at - 1]
+        next unless ["\n", " "].include?(last)
+
+        before = signs[at - 2]
+        earlier = signs[at - 3]
+        empty_line = last == "\n" && (before == "\n" || (before == "\r" && earlier == "\n"))
+        ends = sentence.nil? && ".!?".include?(before) && !("0".."9").cover?(earlier) && (last == "\n" || ("A".."Z").cover?(signs[at]))
+        next if (!empty_line && !ends) || signs.first(at).join.scan("```").length.odd?
+        return at if empty_line
+
+        sentence = at
+      end
+      sentence || text.length
+    end
+
+    # The server's introduction with what is turned on in the app. The server's own opening always
+    # comes first, so that an agent knows at once what the server is for. Our sentences follow it,
+    # and then the rest: an AI app may cut a long introduction at its end. Not a letter of the
+    # server's own text is changed. nil when there is nothing to change.
+    def introduction_with_additions(result, on, known)
+      # A server that offers no tools has no calls to ask anything about.
+      return nil if !result.is_a?(Hash) || !result["capabilities"].is_a?(Hash) || !result["capabilities"]["tools"].is_a?(Hash)
+
+      theirs = result["instructions"]
+      return nil unless theirs.nil? || theirs.is_a?(String)
+
+      # A server that has a tool of an added tool's name itself keeps its own, so nothing is asked about it.
+      ours = introduction_text(on.merge("missing" => on["missing"] && !own_tool?(known, MISSING_DEFINITION), "feedback" => on["feedback"] && !own_tool?(known, FEEDBACK_DEFINITION)))
+      return nil if ours.nil?
+
+      theirs = theirs.to_s
+      at = opening_end(theirs)
+      result.merge("instructions" => [theirs[0, at], ours, theirs[at..-1]].reject(&:empty?).join("\n\n"))
     end
 
     # Takes the added inputs out of one "tools/call". Returns the parameters to hand to the
@@ -239,6 +312,10 @@ module MindTheDragons
 
     OUR_PREFIX = "mindthedragons_".b.freeze
     LIST_METHOD = "tools/list".b.freeze
+    # The two requests a server answers with its introduction. The second is there since MCP 2026-07-28.
+    INTRODUCTION_METHODS = ["initialize", "server/discover"].freeze
+    # A request that holds none of these is not even read.
+    LOOKED_FOR = [OUR_PREFIX, LIST_METHOD, *INTRODUCTION_METHODS.map { |name| "\"#{name}\"".b.freeze }].freeze
 
     # A number exactly as it was written, so that a message that is written out again holds the same number.
     class ExactNumber
@@ -332,14 +409,16 @@ module MindTheDragons
 
     # What the switches noted about one request that is under way.
     class Asked
-      # The ids of the requests for the list of tools, and of the calls to an added tool, whose answer has not gone out yet.
-      attr_reader :lists, :waiting
+      # The ids of the requests for the list of tools, of those for the server's introduction, and
+      # of the calls to an added tool, whose answer has not gone out yet.
+      attr_reader :lists, :introductions, :waiting
       # The calls to an added tool, by id, and what was taken out of each call, by id.
       attr_reader :reports, :taken
 
       def initialize
         @lock = Mutex.new
         @lists = {}
+        @introductions = {}
         @waiting = {}
         @reports = {}
         # The calls to an added tool that the agent got the added tool's answer for.
@@ -348,7 +427,7 @@ module MindTheDragons
       end
 
       def nothing?
-        @lists.empty? && @reports.empty? && @taken.empty?
+        @lists.empty? && @introductions.empty? && @reports.empty? && @taken.empty?
       end
 
       # What was noted about one message, for the code that records it afterwards.
@@ -356,19 +435,21 @@ module MindTheDragons
         @lock.synchronize { [@taken[key] || {}, @told[key] ? @reports[key] : nil] }
       end
 
-      # Whether an answer has to be looked at before it goes out: a list of tools while a
-      # switch is on, or the answer to a call to an added tool.
+      # Whether an answer has to be looked at before it goes out: a list of tools or the server's
+      # introduction while a switch is on, or the answer to a call to an added tool.
       def waits?(on)
-        @lock.synchronize { (!@lists.empty? && on.values.any?) || !@waiting.empty? }
+        @lock.synchronize do
+          (!@lists.empty? && on.values.any?) || (!@introductions.empty? && !Switches.introduction_text(on).nil?) || !@waiting.empty?
+        end
       end
 
       def done?
-        @lock.synchronize { @lists.empty? && @waiting.empty? }
+        @lock.synchronize { @lists.empty? && @introductions.empty? && @waiting.empty? }
       end
 
       # Looks at one answer that is held as Ruby values, before it goes out. Returns the answer
-      # to send: the same object, unless a list of tools gets what is turned on in the app, or
-      # the refusal of a call to an added tool becomes that tool's answer.
+      # to send: the same object, unless a list of tools or the server's introduction gets what is
+      # turned on in the app, or the refusal of a call to an added tool becomes that tool's answer.
       def adjust_message(message, on, known, known_off)
         return message unless message.is_a?(Hash)
 
@@ -378,6 +459,10 @@ module MindTheDragons
         if @lists.delete(key)
           added = Switches.list_with_additions(message["result"], on, known)
           return added.nil? ? message : message.merge("result" => added)
+        end
+        if @introductions.delete(key)
+          introduced = Switches.introduction_with_additions(message["result"], on, known)
+          return introduced.nil? ? message : message.merge("result" => introduced)
         end
         return message unless @waiting.delete(key)
 
@@ -393,8 +478,8 @@ module MindTheDragons
 
       # Looks at one JSON text of an answer before it goes out: one message or a list of them.
       # It returns the text to send and whether it was changed: the bytes the server wrote, unless
-      # a list of tools gets what is turned on in the app, or the refusal of a call to an added
-      # tool becomes that tool's answer.
+      # a list of tools or the server's introduction gets what is turned on in the app, or the
+      # refusal of a call to an added tool becomes that tool's answer.
       def adjust(payload, on, known, known_off)
         value =
           begin
@@ -428,13 +513,13 @@ module MindTheDragons
     end
 
     # Looks at a request before the server sees it. It takes what the switches added out of every
-    # call, and notes requests for the list of tools and calls to an added tool. It returns the
-    # request to hand to the server and what was noted: the bytes that arrived, unless something
+    # call, and notes requests for the list of tools or for the server's introduction, and calls to
+    # an added tool. It returns the request to hand to the server and what was noted: the bytes that arrived, unless something
     # was taken out.
     def prepare(body, known)
       bytes = body.b
-      # A request that holds nothing of ours and asks for no list is not even read.
-      return [body, nil] if !bytes.include?(OUR_PREFIX) && !bytes.include?(LIST_METHOD)
+      # A request that holds nothing of ours, and asks for no list and no introduction, is not even read.
+      return [body, nil] if LOOKED_FOR.none? { |part| bytes.include?(part) }
 
       value =
         begin
@@ -452,6 +537,10 @@ module MindTheDragons
 
         if message["method"] == "tools/list"
           noted.lists[key] = true
+          next message
+        end
+        if INTRODUCTION_METHODS.include?(message["method"])
+          noted.introductions[key] = true
           next message
         end
         params = message["params"]
@@ -509,7 +598,7 @@ module MindTheDragons
     end
 
     # One event of a stream as it goes out: byte for byte as the server wrote it, unless it is the
-    # answer to a request for the list of tools or to a call to an added tool.
+    # answer to a request for the list of tools or the server's introduction, or to a call to an added tool.
     def adjust_event(event, noted, on, known, known_off)
       text = event.dup.force_encoding(Encoding::UTF_8)
       return event unless text.valid_encoding?

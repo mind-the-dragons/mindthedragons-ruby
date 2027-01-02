@@ -109,6 +109,11 @@ module MindTheDragons
     # The largest size and number of items sent. Anything larger is sent as this.
     MAX_ANSWER_FACT = 1_000_000_000
     NEVER = -Float::INFINITY
+    # Where records go when the customer's code gives no address. It is the same for every server.
+    DEFAULT_ENDPOINT = "https://ingest.mindthedragons.com"
+    WEB_ADDRESS = %r{\A(?:(https?)://)?([a-z0-9-]+(?:\.[a-z0-9-]+)*|\[::1\])(:[0-9]{1,5})?(/[a-z0-9._~%/-]*)?\z}i.freeze
+    # The only hosts that may be reached over "http://": a stand-in on this same computer.
+    THIS_COMPUTER = ["localhost", "127.0.0.1", "[::1]"].freeze
 
     KnownTool = Struct.new(:definition, :inputs, :required, :version)
     # One call that waits in memory for the next batch.
@@ -123,12 +128,13 @@ module MindTheDragons
 
     attr_reader :endpoint
 
-    def initialize(key, endpoint, tools: nil, timeout: 10.0, never_send_values: false, id_secret: nil, never_send_real_ids: false,
+    def initialize(key, endpoint = nil, tools: nil, timeout: 10.0, never_send_values: false, id_secret: nil, never_send_real_ids: false,
                    never_send_address: false, send: nil, now: nil, wall: nil)
       @key = key.is_a?(String) ? key : ""
-      base = endpoint.is_a?(String) ? endpoint.sub(%r{/+\z}, "") : ""
-      # Only a web address is ever sent to.
-      @usable = !@key.empty? && (base.start_with?("https://") || base.start_with?("http://"))
+      base = Recorder.clean_endpoint(endpoint)
+      # Without a usable address nothing leaves this server.
+      @usable = !@key.empty? && !base.nil?
+      base = base.to_s
       @endpoint = base
       @address = base + "/v1/records"
       @settings_address = base + "/v1/settings"
@@ -173,6 +179,44 @@ module MindTheDragons
       @sending = Mutex.new
       set_tools(tools || [])
     end
+
+    @told_about_endpoint = false
+    @telling = Mutex.new
+
+    # The address to send to, made safe: "https://" is added when it is missing, "http://" becomes
+    # "https://", and nothing given means the usual address. The key goes out with every request, so
+    # it never travels unprotected. Only a stand-in on this same computer may be reached over "http://".
+    #
+    # An address that cannot be used gives nil: then nothing is sent, and the log says so once.
+    def self.clean_endpoint(given)
+      return DEFAULT_ENDPOINT if given.nil?
+
+      # Only plain letters: with "i", Ruby takes some letters of other alphabets for an "s" or a "k".
+      text = given.is_a?(String) && given.ascii_only? ? given.strip : nil
+      return DEFAULT_ENDPOINT if text == ""
+
+      parts = !text.nil? && text.length <= 500 ? WEB_ADDRESS.match(text) : nil
+      host = parts ? parts[2] : ""
+      here = THIS_COMPUTER.include?(host.downcase)
+      return tell_about_endpoint if parts.nil? || (!here && !host.include?("."))
+
+      plain = parts[1].to_s.downcase == "http"
+      # Port 80 is the port of "http://". It means nothing once the address is "https://".
+      port = plain && !here && parts[3] == ":80" ? "" : parts[3].to_s
+      "#{plain && here ? "http" : "https"}://#{host}#{port}#{parts[4].to_s.sub(%r{/+\z}, "")}"
+    end
+
+    # Says once, on standard error, that the address cannot be used. It never repeats what was
+    # given, because that could be the key, put in the wrong place. Standard output is never
+    # written to: it can be the connection to the AI app. Returns nil, and never raises.
+    def self.tell_about_endpoint
+      first = @telling.synchronize { !@told_about_endpoint && (@told_about_endpoint = true) }
+      $stderr.write("Mind the Dragons: the \"endpoint\" setting is not a web address, so nothing is sent. Leave it out, or use #{DEFAULT_ENDPOINT}\n") if first
+      nil
+    rescue StandardError
+      nil
+    end
+    private_class_method :tell_about_endpoint
 
     # Sends one request with what comes with Ruby. Returns the status and at most 64 KB of the answer.
     def self.default_send(method, address, headers, body, timeout)

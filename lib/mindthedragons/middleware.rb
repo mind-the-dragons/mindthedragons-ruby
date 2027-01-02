@@ -2,7 +2,7 @@
 
 # The Mind the Dragons Hatchling for Ruby: the one line for a server on the web.
 #
-#   use MindTheDragons::Middleware, key: ENV["MINDTHEDRAGONS_KEY"], endpoint: "..."
+#   use MindTheDragons::Middleware, key: ENV["MINDTHEDRAGONS_KEY"]
 #
 # It is a Rack middleware, so it works with every Ruby web server and framework: Rails, Sinatra,
 # Hanami, or a plain Rack app. It listens to what the server is asked and what it answers. The

@@ -65,6 +65,31 @@ class FastMcpTest < Minitest::Test
     assert_equal 3, sink.calls.length
   end
 
+  # A server that says it has tools, and introduces itself.
+  class Introducing < FastMcp::Server
+    private
+
+    def answer_for(message)
+      { "jsonrpc" => "2.0", "id" => message["id"], "result" => { "capabilities" => { "tools" => { "listChanged" => true } }, "instructions" => "Ask for dragons." } }
+    end
+  end
+
+  def test_the_servers_introduction_has_our_sentences_after_its_own_while_the_switches_are_on
+    [SwitchSink::ALL_ON, SwitchSink::NONE_ON].each do |on|
+      sink = SwitchSink.new(on)
+      server = Introducing.new
+      MindTheDragons.track(server, **OneLine.settings(sink, allow_app_switches: true))
+      MindTheDragons.flush(10)
+      want = on["intent"] ? "Ask for dragons.\n\n#{S.introduction_text(on)}" : "Ask for dragons."
+      [HELLO, HELLO.merge("method" => "server/discover")].each do |message|
+        ask(server, message)
+        assert_equal want, MindTheDragons::Plain.of(server.sent[-1])["result"]["instructions"]
+      end
+      MindTheDragons.flush(10)
+      assert_equal [], sink.bodies
+    end
+  end
+
   def test_the_switches_and_a_copy_of_the_server
     sink = SwitchSink.new(SwitchSink::ALL_ON)
     server = FastMcp::Server.new

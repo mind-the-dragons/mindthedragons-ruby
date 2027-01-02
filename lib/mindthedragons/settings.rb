@@ -73,14 +73,15 @@ module MindTheDragons
 
     attr_reader :recorder, :known, :path, :still_working, :never_send_values, :switches
 
-    # The settings for one server, or nil when there is no key or no endpoint: then nothing is done at all.
+    # The settings for one server, or nil when there is no key or the address is a wrong one: then
+    # nothing is done at all. Without an address the usual one is used.
     def self.build(options)
       options = (options || {}).transform_keys(&:to_sym)
       key = options[:key]
-      endpoint = options[:endpoint]
-      return nil if !key.is_a?(String) || !endpoint.is_a?(String) || key.empty? || endpoint.empty?
+      return nil if !key.is_a?(String) || key.empty?
 
-      new(options)
+      endpoint = Recorder.clean_endpoint(options[:endpoint])
+      endpoint.nil? ? nil : new(options.merge(endpoint: endpoint))
     rescue StandardError
       nil
     end

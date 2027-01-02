@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "json"
+require "stringio"
 require "tmpdir"
 require "minitest/autorun"
 
@@ -15,8 +16,13 @@ module Cases
 
   # The lists of cases that every Hatchling and the ingest service share.
   def self.of(name)
+    file(name)["cases"]
+  end
+
+  # Everything in one of those lists.
+  def self.file(name)
     [File.join(HERE, "cases", name), File.expand_path("../../#{name}", HERE)].each do |path|
-      return JSON.parse(File.read(path, encoding: "UTF-8"))["cases"] if File.exist?(path)
+      return JSON.parse(File.read(path, encoding: "UTF-8")) if File.exist?(path)
     end
     raise "no list of cases named #{name}"
   end
@@ -107,7 +113,8 @@ module OneLine
   end
 end
 
-# Every recorder made by the one line sends to the sink of the test that made it.
+# Every recorder made by the one line sends to the sink of the test that made it, so no test
+# reaches the real service, also not one that gives no address.
 # The one that uses the network keeps another name, for its own test.
 MindTheDragons::Recorder.singleton_class.send(:alias_method, :network_send, :default_send)
 MindTheDragons::Recorder.singleton_class.send(:remove_method, :default_send)
@@ -144,6 +151,17 @@ def answer_for(message)
       { "jsonrpc" => "2.0", "id" => id, "result" => { "content" => [{ "type" => "text", "text" => "[1, 2, 3]" }] } }
     end
   end
+end
+
+# What goes to standard error while something runs, when the address has not been complained about yet.
+def told_about_endpoint
+  MindTheDragons::Recorder.instance_variable_set(:@told_about_endpoint, false)
+  kept = $stderr
+  $stderr = StringIO.new
+  yield
+  $stderr.string
+ensure
+  $stderr = kept
 end
 
 def call_of(arguments, id = 1)

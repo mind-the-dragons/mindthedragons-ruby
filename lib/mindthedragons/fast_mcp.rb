@@ -2,7 +2,7 @@
 
 # The one line for a server made with the fast-mcp package:
 #
-#   MindTheDragons.track(server, key: ENV["MINDTHEDRAGONS_KEY"], endpoint: "...")
+#   MindTheDragons.track(server, key: ENV["MINDTHEDRAGONS_KEY"])
 #
 # fast-mcp sends the answer to a request over a connection of its own, where a Rack middleware
 # cannot see it. So here the Hatchling stands at the two places every request and every answer of

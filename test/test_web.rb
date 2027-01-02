@@ -206,7 +206,7 @@ class WebTest < Minitest::Test
     assert_equal "the app is broken", error.message
     plain = DragonApp.new
     assert_same plain, MindTheDragons.track(plain, key: nil, endpoint: "https://ingest.test")
-    assert_same plain, MindTheDragons.track(plain, key: "k", endpoint: "")
+    assert_same plain, MindTheDragons.track(plain, key: "")
   end
 
   def test_a_long_job_that_answers_still_working_is_not_a_success

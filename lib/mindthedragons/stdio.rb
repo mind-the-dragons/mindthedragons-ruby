@@ -3,7 +3,7 @@
 # The one line for a server that is not reached over HTTP: one that talks over standard input
 # and output, or over any other pair of a reader and a writer.
 #
-#   MindTheDragons.track_stdio(key: ENV["MINDTHEDRAGONS_KEY"], endpoint: "...")
+#   MindTheDragons.track_stdio(key: ENV["MINDTHEDRAGONS_KEY"])
 #
 # MCP writes one message on each line there. The reader and the writer that track_stdio puts in
 # the place of standard input and output pass every line on as it is, and keep a copy of what
@@ -274,7 +274,7 @@ module MindTheDragons
   # For any other pair of a reader and a writer, pass them as input: and output:. Then nothing is
   # put in the place of $stdin and $stdout: give the pair that is handed back to your MCP package.
   #
-  # With no key or no endpoint it changes nothing and hands back what it was given.
+  # With no key it changes nothing and hands back what it was given.
   def self.track_stdio(input: nil, output: nil, **options)
     reader = input || $stdin
     writer = output || $stdout

@@ -200,12 +200,14 @@ class RecorderTest < Minitest::Test
     other.flush
     assert_equal [1, 1], [refusing.requests.length, other.dropped]
     # Without a key, or with an address that is not a web address, nothing is sent at all.
-    [["", "https://ingest.test"], ["k", "file:///etc/passwd"], ["k", ""]].each do |key, endpoint|
-      silent = Sink.new
-      none = MindTheDragons::Recorder.new(key, endpoint, send: silent.method(:send_one))
-      none.record(tool: "list_sightings", outcome: "success")
-      none.flush
-      assert_equal [], silent.requests
+    told_about_endpoint do
+      [["", "https://ingest.test"], ["", nil], ["k", "file:///etc/passwd"]].each do |key, endpoint|
+        silent = Sink.new
+        none = MindTheDragons::Recorder.new(key, endpoint, send: silent.method(:send_one))
+        none.record(tool: "list_sightings", outcome: "success")
+        none.flush
+        assert_equal [], silent.requests
+      end
     end
   end
 
