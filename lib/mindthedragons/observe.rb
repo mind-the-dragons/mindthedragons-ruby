@@ -144,6 +144,15 @@ module MindTheDragons
       out
     end
 
+    # The name of the model that made a call. An app that names its model on the call itself knows
+    # it for certain, so that name goes before the one the agent wrote. Only that name is read.
+    def model_said(params, written)
+      meta = params["_meta"]
+      turn = meta.is_a?(Hash) ? meta["x-codex-turn-metadata"] : nil
+      named = turn.is_a?(Hash) ? turn["model"] : nil
+      named.is_a?(String) && named.length <= 1024 && named.valid_encoding? && !Filters.trim(named).empty? ? named : written
+    end
+
     # MCP's own way for a server to say "this is a long job": the answer is a task, not the
     # tool's result. nil for any other answer.
     def task_outcome(result)
@@ -423,7 +432,7 @@ module MindTheDragons
         taken ||= {}
         facts["intent_on"] = true
         facts["intent_text"] = taken["intent"]
-        facts["model_text"] = taken["model"]
+        facts["model_text"] = model_said(params, taken["model"])
         facts["like_text"] = taken["like"]
       end
       recorder.record(facts)

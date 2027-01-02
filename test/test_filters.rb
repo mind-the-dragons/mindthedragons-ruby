@@ -3,6 +3,17 @@
 # The filters, run against the lists of cases that every Hatchling and the ingest service share.
 require_relative "helper"
 
+class TheModelOnTheCall < Minitest::Test
+  def test_the_model_an_app_names_on_the_call_goes_first
+    [["gpt-6.3-astra", "gpt-6.3-astra"], [" ", "written"], [5, "written"], ["x" * 2000, "written"]].each do |model, want|
+      assert_equal want, MindTheDragons::Observe.model_said({ "_meta" => { "x-codex-turn-metadata" => { "model" => model } } }, "written")
+    end
+    [{}, { "_meta" => "text" }, { "_meta" => { "x-codex-turn-metadata" => "text" } }].each do |params|
+      assert_equal "written", MindTheDragons::Observe.model_said(params, "written")
+    end
+  end
+end
+
 class SharedCases < Minitest::Test
   F = MindTheDragons::Filters
 

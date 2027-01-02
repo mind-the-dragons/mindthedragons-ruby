@@ -179,7 +179,7 @@ module MindTheDragons
           told["text"], told["kind"],
           Observe.sent_by(params, client).merge(
             "user_agent" => headers["user-agent"], "vendor_client" => headers["x-anthropic-client"], "identity" => identity,
-            "intent_on" => true, "model_text" => taken["model"], "time" => called_at
+            "intent_on" => true, "model_text" => Observe.model_said(params, taken["model"]), "time" => called_at
           )
         )
         return true
